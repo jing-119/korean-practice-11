@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <title>韓語單字＋文法練習工具</title>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+  <style>
+    body { font-family: sans-serif; margin: 0; padding: 0; }
+    nav { display: flex; background: #333; color: white; }
+    nav button { flex: 1; padding: 10px; border: none; background: #333; color: white; cursor: pointer; }
+    nav button.active { background: #555; }
+    section { display: none; padding: 20px; }
+    section.active { display: block; }
+    table { border-collapse: collapse; width: 100%; margin-top: 10px; }
+    table, th, td { border: 1px solid #aaa; }
+    th, td { padding: 6px; text-align: left; }
+    .card { border: 2px solid #444; padding: 20px; margin: 10px 0; border-radius: 8px; }
+    .controls { margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <nav>
+    <button onclick="showTab('review')">📖 閱讀卡/複習</button>
+    <button onclick="showTab('quiz')">📝 測驗</button>
+    <button onclick="showTab('grammar')">📚 文法</button>
+    <button onclick="showTab('words')">📂 單字庫</button>
+    <button onclick="showTab('settings')">⚙️ 設定</button>
+  </nav>
+
+  <!-- 閱讀卡 / 複習 -->
+  <section id="review" class="active">
+    <h2>📖 閱讀卡 / 複習</h2>
+    <label><input type="checkbox" id="onlyUnfamiliar"> 只看未熟練單字</label>
+    <div id="cardArea" class="card"></div>
+    <div class="controls">
+      <button onclick="prevCard()">⬅️ 上一頁</button>
+      <button onclick="nextCard()">➡️ 下一頁</button>
+      <label><input type="checkbox" id="markFamiliar" onchange="toggleFamiliar()"> 已熟練</label>
+    </div>
+  </section>
+
+  <!-- 測驗 -->
+  <section id="quiz">
+    <h2>📝 測驗</h2>
+    <div id="quizArea"></div>
+  </section>
+
+  <!-- 文法 -->
+  <section id="grammar">
+    <h2>📚 文法</h2>
+    <p>此區可自訂文法題庫（待擴充）。</p>
+  </section>
+
+  <!-- 單字庫 -->
+  <section id="words">
+    <h2>📂 單字庫</h2>
+    <button onclick="exportJSON()">匯出 JSON</button>
+    <button onclick="importJSON()">匯入 JSON</button>
+    <input type="file" id="fileInput" style="display:none" onchange="handleFile(event)">
+    <button onclick="document.getElementById('fileInput').click()">匯入 Excel / CSV</button>
+    <table id="wordTable">
+      <thead>
+        <tr>
+          <th>韓文</th>
+          <th>中文意思</th>
+          <th>詞性群組</th>
+          <th>詞性</th>
+          <th>使動詞</th>
+          <th>使動詞解釋</th>
+          <th>熟練度</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+  <!-- 設定 -->
+  <section id="settings">
+    <h2>⚙️ 設定</h2>
+    <h3>☁️ 雲端同步 (網址)</h3>
+    <input type="text" id="cloudUrl" placeholder="貼上雲端 JSON/CSV 連結">
+    <button onclick="saveCloudUrl()">儲存雲端網址</button>
+    <button onclick="downloadFromCloud()">從雲端下載</button>
+    <p id="cloudStatus"></p>
+  </section>
+
+  <script>
+    let words = JSON.parse(localStorage.getItem("words") || "[]");
+    let currentIndex = 0;
+
+    function showTab(id) {
+      document.querySelectorAll("section").forEach(s => s.classList.remove("active"));
+      document.getElementById(id).classList.add("active");
+      document.querySelectorAll("nav button").forEach(b => b.classList.remove("active"));
+      event.target.classList.add("active");
+      if (id === "review") renderCard();
+      if (id === "words") renderTable();
+    }
+
+    // ========== 閱讀卡 ==========
+    function renderCard() {
+      if (words.length === 0) {
+        document.getElementById("cardArea").innerHTML = "<p>目前沒有單字。</p>";
+        return;
+      }
+      let filtered = document.getElementById("onlyUnfamiliar").checked
+        ? words.filter(w => (w.familiar || 0) < 3)
+        : words;
+      if (filtered.length === 0) {
+        document.getElementById("cardArea").innerHTML = "<p>沒有符合條件的單字。</p>";
+        return;
+      }
+      if (currentIndex >= filtered.length) currentIndex = 0;
+      let w = filtered[currentIndex];
+      document.getElementById("cardArea").innerHTML =
+        `<h3>${w.korean}</h3>
+         <p>中文意思：${w.chinese}</p>
+         <p>詞性群組：${w.group||""}</p>
+         <p>詞性：${w.pos||""}</p>
+         <p>使動詞：${w.causative||""}</p>
+         <p>使動詞解釋：${w.causative_explain||""}</p>`;
+      document.getElementById("markFamiliar").checked = (w.familiar || 0) >= 3;
+    }
+
+    function prevCard() { currentIndex--; if (currentIndex < 0) currentIndex = words.length-1; renderCard(); }
+    function nextCard() { currentIndex++; if (currentIndex >= words.length) currentIndex = 0; renderCard(); }
+    function toggleFamiliar() {
+      let w = words[currentIndex];
+      if (!w) return;
+      w.familiar = document.getElementById("markFamiliar").checked ? 3 : 0;
+      saveWords();
+    }
+
+    // ========== 單字庫 ==========
+    function renderTable() {
+      let tbody = document.querySelector("#wordTable tbody");
+      tbody.innerHTML = "";
+      words.forEach(w => {
+        let tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${w.korean}</td>
+          <td>${w.chinese}</td>
+          <td>${w.group||""}</td>
+          <td>${w.pos||""}</td>
+          <td>${w.causative||""}</td>
+          <td>${w.causative_explain||""}</td>
+          <td>${w.familiar||0}</td>`;
+        tbody.appendChild(tr);
+      });
+    }
+
+    function saveWords() {
+      localStorage.setItem("words", JSON.stringify(words));
+    }
+
+    // 匯出 / 匯入 JSON
+    function exportJSON() {
+      let blob = new Blob([JSON.stringify(words)], {type:"application/json"});
+      let a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "words.json";
+      a.click();
+    }
+
+    function importJSON() {
+      let input = document.createElement("input");
+      input.type = "file";
+      input.accept = "application/json";
+      input.onchange = e => {
+        let file = e.target.files[0];
+        let reader = new FileReader();
+        reader.onload = () => {
+          words = JSON.parse(reader.result);
+          saveWords();
+          renderTable();
+        };
+        reader.readAsText(file);
+      };
+      input.click();
+    }
+
+    // 匯入 Excel/CSV
+    function handleFile(e) {
+      let file = e.target.files[0];
+      let reader = new FileReader();
+      reader.onload = function(evt) {
+        let data = new Uint8Array(evt.target.result);
+        let workbook = XLSX.read(data, {type: 'array'});
+        let sheet = workbook.Sheets[workbook.SheetNames[0]];
+        let json = XLSX.utils.sheet_to_json(sheet);
+        json.forEach(row => {
+          words.push({
+            korean: row["韓文"] || "",
+            chinese: row["中文意思"] || "",
+            group: row["詞性群組"] || "",
+            pos: row["詞性"] || "",
+            causative: row["使動詞"] || "",
+            causative_explain: row["使動詞解釋"] || "",
+            familiar: 0
+          });
+        });
+        saveWords();
+        renderTable();
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    // ========== 雲端網址同步 ==========
+    function saveCloudUrl() {
+      let url = document.getElementById("cloudUrl").value.trim();
+      if (url) {
+        localStorage.setItem("cloudUrl", url);
+        document.getElementById("cloudStatus").innerText = "已儲存雲端網址";
+      }
+    }
+
+    async function downloadFromCloud() {
+      let url = localStorage.getItem("cloudUrl") || document.getElementById("cloudUrl").value.trim();
+      if (!url) { alert("請先輸入雲端網址"); return; }
+      try {
+        let res = await fetch(url);
+        let text = await res.text();
+        if (url.endsWith(".json")) {
+          words = JSON.parse(text);
+        } else {
+          let workbook = XLSX.read(text, {type:"binary"});
+          let sheet = workbook.Sheets[workbook.SheetNames[0]];
+          words = XLSX.utils.sheet_to_json(sheet).map(row => ({
+            korean: row["韓文"] || "",
+            chinese: row["中文意思"] || "",
+            group: row["詞性群組"] || "",
+            pos: row["詞性"] || "",
+            causative: row["使動詞"] || "",
+            causative_explain: row["使動詞解釋"] || "",
+            familiar: 0
+          }));
+        }
+        saveWords();
+        renderTable();
+        renderCard();
+        document.getElementById("cloudStatus").innerText = "已成功從雲端下載";
+      } catch (err) {
+        alert("下載失敗: " + err);
+      }
+    }
+
+    // 啟動時自動檢查雲端
+    window.onload = () => {
+      let url = localStorage.getItem("cloudUrl");
+      if (url) {
+        document.getElementById("cloudUrl").value = url;
+        downloadFromCloud();
+      }
+      renderCard();
+      renderTable();
+    };
+  </script>
+</body>
+</html>
